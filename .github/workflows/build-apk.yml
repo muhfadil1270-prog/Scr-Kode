@@ -1,0 +1,68 @@
+name: Build Flucta Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Auto-extract Android ZIP
+        run: |
+          ZIP_FILE=$(find . -maxdepth 3 -name "*.zip" | head -n 1)
+          if [ -z "$ZIP_FILE" ]; then
+            echo "File .zip tidak ditemukan di repository!"
+            exit 1
+          fi
+          echo "Extracting $ZIP_FILE..."
+          rm -rf _android_build out-apk
+          mkdir -p _android_build out-apk
+          unzip -o "$ZIP_FILE" -d _android_build
+          SETTINGS=$(find _android_build -maxdepth 3 -name "settings.gradle.kts" | head -n 1)
+          if [ -z "$SETTINGS" ]; then
+            echo "settings.gradle.kts tidak ditemukan di dalam ZIP!"
+            exit 1
+          fi
+          BUILD_DIR=$(dirname "$SETTINGS")
+          echo "BUILD_DIR=$BUILD_DIR" >> "$GITHUB_ENV"
+          echo "Project directory: $BUILD_DIR"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android 35, NDK, and CMake
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses > /dev/null
+          set -o pipefail
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+
+      - name: Set up Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Build Debug APK
+        run: gradle -p "$BUILD_DIR" assembleDebug --stacktrace --no-daemon
+
+      - name: Collect APK
+        run: cp "$BUILD_DIR"/app/build/outputs/apk/debug/*.apk out-apk/
+
+      - name: Upload Flucta Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: FluctaScreenRecorder-debug-apk
+          path: out-apk/*.apk
+          if-no-files-found: error
